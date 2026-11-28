@@ -210,9 +210,20 @@ void map_print(const struct Map* map, int hero_x, int hero_y) {
     printf("             T - Дерево, R - Камень, + - Куст, M - Монстр, E - Энт\n");
 }
 
-/* ==================== Режим приключения ==================== */
+/* ==================== Режим приключения (Паттерн Game Loop) ==================== */
 
-static void adventure_print_hud(const struct Player* player, const struct Map* map, const struct GameTime* time) {
+#define EVENT_MSG_LEN 256
+
+enum AdventureStatus {
+    ADV_CONTINUE = 0,
+    ADV_EXIT = 1
+};
+
+/* ФАЗА RENDER: отрисовка карты, HUD и строки последнего события по методичке */
+static void adventure_render(const struct Player* player, const struct Map* map,
+                             const struct GameTime* time, const char* last_event) {
+    map_print(map, player->x, player->y);
+
     int percent = (map->entities != NULL) ? entities_destruction_percent(map->entities) : 0;
     const char* status = (percent > NATURE_WRATH_THRESHOLD) ? " [ГНЕВ ПРИРОДЫ!]" :
                          (percent < NATURE_PEACE_THRESHOLD) ? " [Гармония]" : "";
@@ -227,10 +238,17 @@ static void adventure_print_hud(const struct Player* player, const struct Map* m
             map->entities->destroyed_count, map->entities->total_resources,
             percent, status);
     }
+
+    /* Требование методички: строка «Последнее событие» под HUD */
+    if (last_event != NULL && last_event[0] != '\0') {
+        printf("Последнее событие: %s\n", last_event);
+    }
 }
 
-static char adventure_read_command(void) {
+/* ФАЗА INPUT: считывание одной команды игрока без каких-либо расчетов */
+static char adventure_input(void) {
     fflush(stdout);
+    printf("Ваш ход (W-вверх, S-вниз, A-влево, D-вправо, Q-домой): ");
     char command = 0;
     if (scanf_s(" %c", &command, 1) != 1) {
         clear_input_buffer();
@@ -257,12 +275,14 @@ static void adventure_evacuate(struct Map** map, struct Player* player, const st
 }
 
 /* Трата выносливости за шаг с учётом пассивных бонусов профессий */
-static void adventure_step_effects(struct Player* player) {
+static void adventure_step_effects(struct Player* player, char* last_event, int event_size) {
     int free_step = 0;
 
     if (player->profession == PROF_SCOUT && (rand() % PERCENT_BASE) < SCOUT_FREE_STEP_CHANCE) {
         free_step = 1;
-        printf("(Разведчик: лёгкий шаг — выносливость не потрачена)\n");
+        sprintf_s(last_event, event_size, "Шаг вперед. Разведчик: легкий шаг — выносливость сохранена!");
+    } else {
+        sprintf_s(last_event, event_size, "Шаг вперед (-1 выносливость).");
     }
 
     if (!free_step) {
@@ -275,8 +295,252 @@ static void adventure_step_effects(struct Player* player) {
             if (player->hp > player->max_hp) {
                 player->hp = player->max_hp;
             }
+            sprintf_s(last_event, event_size, "Шаг вперед. Лесоруб: регенерация +1 HP!");
         }
     }
+}
+
+/* ФАЗА UPDATE: пересчёт состояния игрового мира, рубка, бои, переходы */
+static int adventure_update(struct Player* player, struct Map** map, struct GameTime* time,
+                            char command, char* last_event, int event_size,
+                            int* resources_gathered, int* monsters_defeated,
+                            char item_names[MAX_ITEMS][MAX_NAME_LEN]) {
+    if (command == 0) {
+        sprintf_s(last_event, event_size, "Ввод завершен — герой покидает башню.");
+        map_destroy(map);
+        return ADV_EXIT;
+    }
+
+    if (command == 'q' || command == 'Q') {
+        if ((*map)->cells[player->y][player->x] == CELL_DOWN) {
+            printf("\nВы благополучно спустились по лестнице D и вернулись домой!\n");
+            printf("Заработанное золото осталось при вас: %d\n", player->gold);
+            diary_log_expedition(player, time, (*map)->floor, *resources_gathered, *monsters_defeated, "Успешное возвращение домой");
+            map_destroy(map);
+            return ADV_EXIT;
+        }
+        sprintf_s(last_event, event_size, "Нельзя уйти отсюда! Вернуться домой можно только с лестницы вниз (D).");
+        return ADV_CONTINUE;
+    }
+
+    int new_x = player->x;
+    int new_y = player->y;
+
+    if (command == 'w' || command == 'W') {
+        new_y--;
+    } else if (command == 's' || command == 'S') {
+        new_y++;
+    } else if (command == 'a' || command == 'A') {
+        new_x--;
+    } else if (command == 'd' || command == 'D') {
+        new_x++;
+    } else {
+        sprintf_s(last_event, event_size, "Неизвестная команда! Используйте W, A, S, D или Q.");
+        return ADV_CONTINUE;
+    }
+
+    /* Проверка выхода за границы */
+    if (new_y < 0 || new_y >= (*map)->height || new_x < 0 || new_x >= (*map)->width) {
+        sprintf_s(last_event, event_size, "Вы не можете выйти за пределы башни!");
+        return ADV_CONTINUE;
+    }
+
+    char target_cell = (*map)->cells[new_y][new_x];
+
+    if (target_cell == CELL_WALL) {
+        sprintf_s(last_event, event_size, "Впереди глухая стена! Прохода нет.");
+        return ADV_CONTINUE;
+    }
+    if (target_cell == CELL_MIRROR) {
+        sprintf_s(last_event, event_size, "Впереди магическое зеркало! Найдите переключатель (S), чтобы разрушить иллюзию.");
+        return ADV_CONTINUE;
+    }
+
+    /* Добыча ресурсов (T, R) — ЛР 6 */
+    if (target_cell == CELL_TREE || target_cell == CELL_ROCK) {
+        struct Entity* e = entity_at((*map)->entities, new_x, new_y);
+        if (e != NULL && e->is_alive) {
+            player_spend_stamina(player, ACTION_STAMINA_COST);
+            e->hp -= player->attack;
+
+            const char* rname = (target_cell == CELL_TREE) ? "дереву" : "камню";
+
+            if (e->hp <= 0) {
+                e->is_alive = 0;
+                (*map)->cells[new_y][new_x] = CELL_FLOOR;
+                (*map)->entities->destroyed_count++;
+                (*resources_gathered)++;
+
+                int slot = player_add_item_to_free_slot(player, e->drop_item_id);
+                const char* iname = (e->drop_item_id >= 0 && e->drop_item_id < MAX_ITEMS) ?
+                                    item_names[e->drop_item_id] : "Ресурс";
+
+                if (slot >= 0) {
+                    sprintf_s(last_event, event_size, "Объект разрушен! Получен предмет: %s (слот [%d]).", iname, slot);
+                } else {
+                    sprintf_s(last_event, event_size, "Объект разрушен! Рюкзак полон — добытый ресурс потерян.");
+                }
+
+                /* Вариант 5: проверка пробуждения Гнева Природы */
+                if (entities_destruction_percent((*map)->entities) > NATURE_WRATH_THRESHOLD) {
+                    entities_spawn_ents((*map)->entities, (*map)->height, (*map)->width, (*map)->cells, (*map)->floor);
+                    sprintf_s(last_event, event_size, "ГНЕВ ПРИРОДЫ! Срублено >50%% леса — пробудились свирепые Энты (E)!");
+                }
+            } else {
+                sprintf_s(last_event, event_size, "Удар по %s на %d урона. Прочность: %d/%d.",
+                    rname, player->attack, e->hp, e->max_hp);
+            }
+
+            if (player->stamina <= 0) {
+                adventure_evacuate(map, player, time, *resources_gathered, *monsters_defeated,
+                                   "Выносливость упала до нуля при добыче ресурсов!");
+                return ADV_EXIT;
+            }
+        }
+        return ADV_CONTINUE;
+    }
+
+    /* Бой с монстром (M) или Энтом (E) — ЛР 6 */
+    if (target_cell == CELL_MONSTER || target_cell == CELL_ENT) {
+        struct Entity* e = entity_at((*map)->entities, new_x, new_y);
+        if (e != NULL && e->is_alive) {
+            player_spend_stamina(player, ACTION_STAMINA_COST);
+
+            int hero_damage = player->attack - (e->defense / DEFENSE_DIVISOR);
+            if (hero_damage < MIN_DAMAGE) hero_damage = MIN_DAMAGE;
+            e->hp -= hero_damage;
+
+            const char* enemy_name = (target_cell == CELL_ENT) ? "Энту" : "монстру";
+
+            if (e->hp <= 0) {
+                e->is_alive = 0;
+                (*map)->cells[new_y][new_x] = CELL_FLOOR;
+                (*map)->entities->destroyed_count++;
+                (*monsters_defeated)++;
+
+                player_add_gold(player, e->gold_reward);
+
+                if (e->drop_item_id != ITEM_NONE) {
+                    int slot = player_add_item_to_free_slot(player, e->drop_item_id);
+                    const char* iname = (e->drop_item_id >= 0 && e->drop_item_id < MAX_ITEMS) ?
+                                        item_names[e->drop_item_id] : "Трофей";
+                    if (slot >= 0) {
+                        sprintf_s(last_event, event_size, "Враг повержен (+%d золота)! Трофей: %s (слот [%d]).",
+                            e->gold_reward, iname, slot);
+                    } else {
+                        sprintf_s(last_event, event_size, "Враг повержен (+%d золота)! Рюкзак полон для трофея.", e->gold_reward);
+                    }
+                } else {
+                    sprintf_s(last_event, event_size, "Враг повержен (+%d золота)!", e->gold_reward);
+                }
+            } else {
+                int monster_damage = e->attack - (player->defense / DEFENSE_DIVISOR);
+                if (monster_damage < MIN_DAMAGE) monster_damage = MIN_DAMAGE;
+                player->hp -= monster_damage;
+
+                sprintf_s(last_event, event_size, "Удар по %s: -%d HP. Ответный удар: -%d HP! Ваше HP: %d/%d.",
+                    enemy_name, hero_damage, monster_damage, (player->hp > 0 ? player->hp : 0), player->max_hp);
+
+                if (player->hp <= 0) {
+                    player->hp = 0;
+                    adventure_evacuate(map, player, time, *resources_gathered, *monsters_defeated, "Герой пал в бою!");
+                    return ADV_EXIT;
+                }
+            }
+
+            if (player->stamina <= 0) {
+                adventure_evacuate(map, player, time, *resources_gathered, *monsters_defeated, "Выносливость упала до нуля в бою!");
+                return ADV_EXIT;
+            }
+        }
+        return ADV_CONTINUE;
+    }
+
+    /* Сбор целебного куста (+) — ЛР 6 */
+    if (target_cell == CELL_HEAL) {
+        struct Entity* e = entity_at((*map)->entities, new_x, new_y);
+        if (e != NULL) {
+            e->is_alive = 0;
+        }
+        (*map)->cells[new_y][new_x] = CELL_FLOOR;
+
+        player->hp += HEAL_HP_RESTORE;
+        if (player->hp > player->max_hp) player->hp = player->max_hp;
+
+        player->stamina += HEAL_STAMINA_RESTORE;
+        if (player->stamina > player->max_stamina) player->stamina = player->max_stamina;
+
+        sprintf_s(last_event, event_size, "Вы съели целебные ягоды с куста (+%d HP, +%d выносливости)!",
+            HEAL_HP_RESTORE, HEAL_STAMINA_RESTORE);
+        return ADV_CONTINUE;
+    }
+
+    /* Шаг на свободную клетку */
+    player->x = new_x;
+    player->y = new_y;
+    adventure_step_effects(player, last_event, event_size);
+
+    if (player->stamina <= 0) {
+        adventure_evacuate(map, player, time, *resources_gathered, *monsters_defeated, "Выносливость упала до нуля!");
+        return ADV_EXIT;
+    }
+
+    /* Переключатель S (ЛР 4) */
+    if (target_cell == CELL_SWITCH) {
+        (*map)->mirror_active = 0;
+        int mid_x = (*map)->width / 2;
+        for (int y = 1; y < (*map)->height - 1; y++) {
+            if ((*map)->cells[y][mid_x] == CELL_MIRROR) {
+                (*map)->cells[y][mid_x] = CELL_FLOOR;
+            }
+        }
+        (*map)->cells[player->y][player->x] = CELL_FLOOR;
+        sprintf_s(last_event, event_size, "ЩЕЛК! Вы нажали рычаг (S). Зеркало разбилось, открыв реальные препятствия!");
+    }
+
+    /* Лестница вверх U: переход на новый этаж */
+    if (target_cell == CELL_UP) {
+        player_spend_stamina(player, FLOOR_STAMINA_COST);
+        time_add_hours(time, 1);
+
+        int was_peaceful = (entities_destruction_percent((*map)->entities) < NATURE_PEACE_THRESHOLD);
+        (*map)->floor++;
+
+        int reward = GOLD_PER_FLOOR * (*map)->floor * player_gold_percent(player) / PERCENT_BASE;
+        player_add_gold(player, reward);
+
+        if (time_is_night(time)) {
+            adventure_evacuate(map, player, time, *resources_gathered, *monsters_defeated, "Наступило 02:00 ночи — пора спать!");
+            return ADV_EXIT;
+        }
+        if (player->stamina <= 0) {
+            adventure_evacuate(map, player, time, *resources_gathered, *monsters_defeated, "Выносливость упала до нуля!");
+            return ADV_EXIT;
+        }
+
+        int next_floor = (*map)->floor;
+        map_destroy(map);
+
+        *map = map_create(random_map_side(MAP_MIN_HEIGHT), random_map_side(MAP_MIN_WIDTH));
+        if (*map == NULL) {
+            return ADV_EXIT;
+        }
+
+        (*map)->floor = next_floor;
+        int hero_x = 0, hero_y = 0;
+        map_generate_tower(*map, &hero_x, &hero_y, was_peaceful);
+        player->x = hero_x;
+        player->y = hero_y;
+
+        if (was_peaceful) {
+            sprintf_s(last_event, event_size, "Подъем на этаж %d (+%d з.)! Природа благодарна: на этом этаже кустов x2!",
+                next_floor, reward);
+        } else {
+            sprintf_s(last_event, event_size, "Подъем на этаж %d (+%d золота).", next_floor, reward);
+        }
+    }
+
+    return ADV_CONTINUE;
 }
 
 void action_adventure(struct Player* player, struct GameTime* time, char item_names[MAX_ITEMS][MAX_NAME_LEN]) {
@@ -307,259 +571,28 @@ void action_adventure(struct Player* player, struct GameTime* time, char item_na
     int hero_x = 0;
     int hero_y = 0;
     map_generate_tower(map, &hero_x, &hero_y, 0);
+    player->x = hero_x;
+    player->y = hero_y;
 
-    printf("\nВы входите в загадочную Башню...\n");
+    char last_event[EVENT_MSG_LEN] = "Вы вошли в таинственную Башню. Найдите лестницу вверх (U)!";
 
+    /* ======================================================================== */
+    /* КЛАССИЧЕСКИЙ ПАТТЕРН ИГРОВОГО ЦИКЛА (GAME LOOP):                         */
+    /* Строгое разделение: 1. INPUT -> 2. UPDATE -> 3. RENDER                   */
+    /* ======================================================================== */
     while (1) {
-        map_print(map, hero_x, hero_y);
-        adventure_print_hud(player, map, time);
+        // ФАЗА 1: RENDER (Отрисовка карты, HUD и строки последнего события)
+        adventure_render(player, map, time, last_event);
 
-        printf("Ваш ход (W-вверх, S-вниз, A-влево, D-вправо, Q-домой): ");
-        char command = adventure_read_command();
+        // ФАЗА 2: INPUT (Считывание клавиши без расчётов)
+        char command = adventure_input();
 
-        if (command == 0) {
-            printf("\nВвод завершён — герой покидает башню.\n");
-            map_destroy(&map);
-            return;
-        }
+        // ФАЗА 3: UPDATE (Пересчёт мира, расчёт урона, добыча и формирование события)
+        int status = adventure_update(player, &map, time, command, last_event, EVENT_MSG_LEN,
+                                      &resources_gathered, &monsters_defeated, item_names);
 
-        if (command == 'q' || command == 'Q') {
-            if (map->cells[hero_y][hero_x] == CELL_DOWN) {
-                printf("\nВы благополучно спустились по лестнице D и вернулись домой!\n");
-                printf("Заработанное золото осталось при вас: %d\n", player->gold);
-                diary_log_expedition(player, time, map->floor, resources_gathered, monsters_defeated, "Успешное возвращение домой");
-                map_destroy(&map);
-                return;
-            }
-            printf("\nНельзя уйти отсюда! Вернуться домой можно только с лестницы вниз (D).\n");
-            continue;
-        }
-
-        int new_x = hero_x;
-        int new_y = hero_y;
-
-        if (command == 'w' || command == 'W') {
-            new_y--;
-        } else if (command == 's' || command == 'S') {
-            new_y++;
-        } else if (command == 'a' || command == 'A') {
-            new_x--;
-        } else if (command == 'd' || command == 'D') {
-            new_x++;
-        } else {
-            printf("\nНеизвестная команда! Используйте W, A, S, D или Q.\n");
-            continue;
-        }
-
-        /* Проверка выхода за границы массива */
-        if (new_y < 0 || new_y >= map->height || new_x < 0 || new_x >= map->width) {
-            printf("\nВы не можете выйти за пределы башни!\n");
-            continue;
-        }
-
-        char target_cell = map->cells[new_y][new_x];
-
-        if (target_cell == CELL_WALL) {
-            printf("\nВпереди глухая стена! Прохода нет.\n");
-            continue;
-        }
-        if (target_cell == CELL_MIRROR) {
-            printf("\nВпереди магическое зеркало! Найдите переключатель (S), чтобы разрушить иллюзию.\n");
-            continue;
-        }
-
-        /* Добыча ресурсов (T, R) — методичка ЛР 6 */
-        if (target_cell == CELL_TREE || target_cell == CELL_ROCK) {
-            struct Entity* e = entity_at(map->entities, new_x, new_y);
-            if (e != NULL && e->is_alive) {
-                player_spend_stamina(player, ACTION_STAMINA_COST);
-                e->hp -= player->attack;
-                const char* rname = (target_cell == CELL_TREE) ? "дереву" : "камню";
-                printf("\n>>> Удар по %s! Нанесено %d урона. Прочность: %d/%d <<<\n",
-                    rname, player->attack, (e->hp > 0 ? e->hp : 0), e->max_hp);
-
-                if (e->hp <= 0) {
-                    e->is_alive = 0;
-                    map->cells[new_y][new_x] = CELL_FLOOR;
-                    map->entities->destroyed_count++;
-                    resources_gathered++;
-
-                    int slot = player_add_item_to_free_slot(player, e->drop_item_id);
-                    if (slot >= 0) {
-                        const char* iname = (e->drop_item_id >= 0 && e->drop_item_id < MAX_ITEMS) ?
-                                            item_names[e->drop_item_id] : "Ресурс";
-                        printf(">>> Вы разрубили объект и получили: %s (слот [%d])! <<<\n", iname, slot);
-                    } else {
-                        printf(">>> Рюкзак полон! Добытый ресурс потерян. <<<\n");
-                    }
-
-                    /* Вариант 5: проверка пробуждения Гнева Природы */
-                    if (entities_destruction_percent(map->entities) > NATURE_WRATH_THRESHOLD) {
-                        entities_spawn_ents(map->entities, map->height, map->width, map->cells, map->floor);
-                    }
-                }
-
-                if (player->stamina <= 0) {
-                    adventure_evacuate(&map, player, time, resources_gathered, monsters_defeated, "Выносливость упала до нуля при добыче ресурсов!");
-                    return;
-                }
-            }
-            continue;
-        }
-
-        /* Бой с монстром (M) или Энтом (E) — ЛР 6 */
-        if (target_cell == CELL_MONSTER || target_cell == CELL_ENT) {
-            struct Entity* e = entity_at(map->entities, new_x, new_y);
-            if (e != NULL && e->is_alive) {
-                player_spend_stamina(player, ACTION_STAMINA_COST);
-
-                /* Урон героя по формуле: Атака - Защита/2 (минимум 1) */
-                int hero_damage = player->attack - (e->defense / DEFENSE_DIVISOR);
-                if (hero_damage < MIN_DAMAGE) {
-                    hero_damage = MIN_DAMAGE;
-                }
-                e->hp -= hero_damage;
-
-                const char* enemy_name = (target_cell == CELL_ENT) ? "Энту" : "монстру";
-                printf("\n>>> Вы атаковали %s! Нанесено %d урона. HP врага: %d/%d <<<\n",
-                    enemy_name, hero_damage, (e->hp > 0 ? e->hp : 0), e->max_hp);
-
-                if (e->hp <= 0) {
-                    e->is_alive = 0;
-                    map->cells[new_y][new_x] = CELL_FLOOR;
-                    map->entities->destroyed_count++;
-                    monsters_defeated++;
-
-                    player_add_gold(player, e->gold_reward);
-                    printf(">>> Враг повержен! Награда: +%d золота (всего: %d) <<<\n",
-                        e->gold_reward, player->gold);
-
-                    if (e->drop_item_id != ITEM_NONE) {
-                        int slot = player_add_item_to_free_slot(player, e->drop_item_id);
-                        if (slot >= 0) {
-                            const char* iname = (e->drop_item_id >= 0 && e->drop_item_id < MAX_ITEMS) ?
-                                                item_names[e->drop_item_id] : "Трофей";
-                            printf(">>> Получен трофей: %s (слот [%d])! <<<\n", iname, slot);
-                        }
-                    }
-                } else {
-                    /* Ответный удар врага: Атака - Защита/2 (минимум 1) */
-                    int monster_damage = e->attack - (player->defense / DEFENSE_DIVISOR);
-                    if (monster_damage < MIN_DAMAGE) {
-                        monster_damage = MIN_DAMAGE;
-                    }
-                    player->hp -= monster_damage;
-                    printf(">>> Враг контратакует! Получено %d урона. Ваше HP: %d/%d <<<\n",
-                        monster_damage, (player->hp > 0 ? player->hp : 0), player->max_hp);
-
-                    if (player->hp <= 0) {
-                        player->hp = 0;
-                        adventure_evacuate(&map, player, time, resources_gathered, monsters_defeated, "Герой пал в бою!");
-                        return;
-                    }
-                }
-
-                if (player->stamina <= 0) {
-                    adventure_evacuate(&map, player, time, resources_gathered, monsters_defeated, "Выносливость упала до нуля в бою!");
-                    return;
-                }
-            }
-            continue;
-        }
-
-        /* Сбор целебного куста (+) — методичка ЛР 6 */
-        if (target_cell == CELL_HEAL) {
-            struct Entity* e = entity_at(map->entities, new_x, new_y);
-            if (e != NULL) {
-                e->is_alive = 0;
-            }
-            map->cells[new_y][new_x] = CELL_FLOOR;
-
-            player->hp += HEAL_HP_RESTORE;
-            if (player->hp > player->max_hp) {
-                player->hp = player->max_hp;
-            }
-            player->stamina += HEAL_STAMINA_RESTORE;
-            if (player->stamina > player->max_stamina) {
-                player->stamina = player->max_stamina;
-            }
-
-            printf("\n>>> Вы съели целебные ягоды с куста! +%d HP, +%d выносливости! <<<\n",
-                HEAL_HP_RESTORE, HEAL_STAMINA_RESTORE);
-            continue;
-        }
-
-        /* Успешный шаг */
-        hero_x = new_x;
-        hero_y = new_y;
-        player->x = hero_x;
-        player->y = hero_y;
-
-        adventure_step_effects(player);
-
-        if (player->stamina <= 0) {
-            adventure_evacuate(&map, player, time, resources_gathered, monsters_defeated, "Выносливость упала до нуля!");
-            return;
-        }
-
-        /* Переключатель: зеркало разбивается, открывается реальная комната */
-        if (target_cell == CELL_SWITCH) {
-            printf("\n>>> ЩЁЛК! Вы нажали переключатель (S)! <<<\n");
-            printf(">>> Зеркало разбилось! Иллюзия рассеялась, обнажив НАСТОЯЩИЕ препятствия! <<<\n");
-
-            map->mirror_active = 0;
-            int mid_x = map->width / 2;
-            for (int y = 1; y < map->height - 1; y++) {
-                if (map->cells[y][mid_x] == CELL_MIRROR) {
-                    map->cells[y][mid_x] = CELL_FLOOR;
-                }
-            }
-            map->cells[hero_y][hero_x] = CELL_FLOOR;
-        }
-
-        /* Переход на новый этаж */
-        if (target_cell == CELL_UP) {
-            player_spend_stamina(player, FLOOR_STAMINA_COST);
-            time_add_hours(time, 1);
-
-            /* Вариант 5: проверка бережливости (<10% ресурсов уничтожено) */
-            int was_peaceful = (entities_destruction_percent(map->entities) < NATURE_PEACE_THRESHOLD);
-            if (was_peaceful) {
-                printf("\n>>> ПРИРОДА БЛАГОДАРНА: за бережное отношение на новом этаже кустов x2! <<<\n");
-            }
-
-            map->floor++;
-
-            int reward = GOLD_PER_FLOOR * map->floor * player_gold_percent(player) / PERCENT_BASE;
-            player_add_gold(player, reward);
-
-            printf("\n>>> Вы поднялись на этаж %d! <<<\n", map->floor);
-            printf(">>> Награда за этаж: +%d золота (всего: %d) <<<\n", reward, player->gold);
-
-            if (time_is_night(time)) {
-                adventure_evacuate(&map, player, time, resources_gathered, monsters_defeated, "Наступило 02:00 ночи — пора спать!");
-                return;
-            }
-            if (player->stamina <= 0) {
-                adventure_evacuate(&map, player, time, resources_gathered, monsters_defeated, "Выносливость упала до нуля!");
-                return;
-            }
-
-            /* Пересоздаём карту нового этажа: старая память освобождается
-               с обязательным отладочным сообщением внутри map_destroy */
-            int next_floor = map->floor;
-
-            map_destroy(&map);
-
-            map = map_create(random_map_side(MAP_MIN_HEIGHT), random_map_side(MAP_MIN_WIDTH));
-            if (map == NULL) {
-                return;
-            }
-
-            map->floor = next_floor;
-            map_generate_tower(map, &hero_x, &hero_y, was_peaceful);
-            player->x = hero_x;
-            player->y = hero_y;
+        if (status == ADV_EXIT) {
+            break; // Выход из приключения (штатный по Q или обморок)
         }
     }
 }
