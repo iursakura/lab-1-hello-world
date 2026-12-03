@@ -6,6 +6,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 /* Перечисление пунктов главного меню */
@@ -37,6 +38,17 @@ enum TimeMenuOption {
 
 static void print_no_player(void) {
     printf("Сначала создайте персонажа (пункт [1])!\n");
+}
+
+static int ends_with_bin(const char* filename) {
+    if (filename == NULL) {
+        return 0;
+    }
+    size_t len = strlen(filename);
+    if (len < 4) {
+        return 0;
+    }
+    return _stricmp(filename + len - 4, ".bin") == 0;
 }
 
 static void display_menu(const struct Player* player) {
@@ -114,7 +126,10 @@ int main(int argc, char* argv[]) {
     /* Быстрая загрузка профиля через аргумент командной строки (ЛР 7) */
     if (argc > 1) {
         printf("Аргумент командной строки: попытка загрузки профиля из '%s'...\n", argv[1]);
-        if (!load_game_text(&player, &time, argv[1])) {
+        int ok = ends_with_bin(argv[1]) ?
+                 load_game_binary(&player, &time, argv[1]) :
+                 load_game_text(&player, &time, argv[1]);
+        if (!ok) {
             printf("Автозагрузка не удалась. Запуск в обычном режиме.\n");
         }
     }
@@ -236,11 +251,26 @@ int main(int argc, char* argv[]) {
                 break;
             }
             save_game_text(player, &time, SAVE_TEXT_FILE);
+            save_game_binary(player, &time, SAVE_BIN_FILE);
+            save_print_comparison(SAVE_TEXT_FILE, SAVE_BIN_FILE);
             break;
 
         case MENU_LOAD:
-            load_game_text(&player, &time, SAVE_TEXT_FILE);
+        {
+            printf("\nВыберите формат загрузки:\n");
+            printf("[1] Текстовый (%s)\n", SAVE_TEXT_FILE);
+            printf("[2] Бинарный  (%s)\n", SAVE_BIN_FILE);
+            int fmt = 0;
+            if (!read_int("Ваш выбор: ", 1, 2, &fmt)) {
+                break;
+            }
+            if (fmt == 1) {
+                load_game_text(&player, &time, SAVE_TEXT_FILE);
+            } else {
+                load_game_binary(&player, &time, SAVE_BIN_FILE);
+            }
             break;
+        }
 
         default:
             printf("Неверный пункт меню!\n");

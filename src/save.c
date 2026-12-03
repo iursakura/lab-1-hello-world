@@ -144,3 +144,112 @@ int load_game_text(struct Player** player, struct GameTime* game_time, const cha
         loaded->name, filename, (void*)loaded);
     return 1;
 }
+
+/* ==================== Вариант 9: Бинарная сериализация (fwrite / fread) ==================== */
+
+int save_game_binary(struct Player* player, const struct GameTime* game_time, const char* filename) {
+    if (player == NULL || game_time == NULL || filename == NULL) {
+        return 0;
+    }
+
+    player_update_playtime(player);
+
+    FILE* f = NULL;
+    if (fopen_s(&f, filename, "wb") != 0 || f == NULL) {
+        printf("Ошибка: не удалось открыть файл '%s' для бинарного сохранения!\n", filename);
+        return 0;
+    }
+
+    if (fwrite(player, sizeof(struct Player), 1, f) != 1 ||
+        fwrite(game_time, sizeof(struct GameTime), 1, f) != 1) {
+        printf("Ошибка: сбой записи в бинарный файл '%s'!\n", filename);
+        fclose(f);
+        return 0;
+    }
+
+    fclose(f);
+    printf("Бинарное сохранение записано в '%s'.\n", filename);
+    return 1;
+}
+
+int load_game_binary(struct Player** player, struct GameTime* game_time, const char* filename) {
+    if (player == NULL || game_time == NULL || filename == NULL) {
+        return 0;
+    }
+
+    FILE* f = NULL;
+    if (fopen_s(&f, filename, "rb") != 0 || f == NULL) {
+        printf("Ошибка: бинарный файл сохранения '%s' не найден!\n", filename);
+        return 0;
+    }
+
+    struct Player temp;
+    struct GameTime temp_time;
+
+    if (fread(&temp, sizeof(struct Player), 1, f) != 1 ||
+        fread(&temp_time, sizeof(struct GameTime), 1, f) != 1) {
+        printf("Ошибка: бинарный файл сохранения '%s' повреждён!\n", filename);
+        fclose(f);
+        return 0;
+    }
+
+    fclose(f);
+
+    if (*player != NULL) {
+        player_destroy(player);
+    }
+
+    struct Player* loaded = (struct Player*)malloc(sizeof(struct Player));
+    if (loaded == NULL) {
+        printf("Ошибка выделения памяти при загрузке из бинарного файла!\n");
+        return 0;
+    }
+
+    *loaded = temp;
+    loaded->x = 0;
+    loaded->y = 0;
+    loaded->session_start = time(NULL);
+
+    *player = loaded;
+    *game_time = temp_time;
+
+    printf("Профиль '%s' загружен из бинарного файла '%s'! Память выделена по адресу %p\n",
+        loaded->name, filename, (void*)loaded);
+    return 1;
+}
+
+long file_size_bytes(const char* filename) {
+    if (filename == NULL) {
+        return -1;
+    }
+
+    FILE* f = NULL;
+    if (fopen_s(&f, filename, "rb") != 0 || f == NULL) {
+        return -1;
+    }
+
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fclose(f);
+    return size;
+}
+
+void save_print_comparison(const char* text_file, const char* bin_file) {
+    long text_size = file_size_bytes(text_file);
+    long bin_size = file_size_bytes(bin_file);
+
+    printf("\n=== СРАВНЕНИЕ ФОРМАТОВ СОХРАНЕНИЯ (Вариант 9) ===\n");
+    printf("Текстовый файл (%s):  %ld байт\n", text_file, text_size);
+    printf("Бинарный файл  (%s):  %ld байт\n", bin_file, bin_size);
+    if (text_size >= 0 && bin_size >= 0) {
+        long diff = bin_size - text_size;
+        if (diff > 0) {
+            printf("Разница: текстовый формат компактнее на %ld байт.\n", diff);
+        } else if (diff < 0) {
+            printf("Разница: бинарный формат компактнее на %ld байт.\n", -diff);
+        } else {
+            printf("Разница: оба файла занимают одинаковый размер.\n");
+        }
+    }
+    printf("==================================================\n");
+}
