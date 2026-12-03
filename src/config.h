@@ -119,4 +119,8 @@
 #define SCOUT_ATTACK           4
 #define SCOUT_DEFENSE          1
 
+/* ==================== Сохранение игры (ЛР 7) ==================== */
+#define SAVE_TEXT_FILE        "save.txt"
+#define SAVE_BIN_FILE         "save.bin"
+
 #endif /* CONFIG_H */

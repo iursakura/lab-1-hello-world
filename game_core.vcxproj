@@ -147,6 +147,7 @@
     <ClCompile Include="src\main.c" />
     <ClCompile Include="src\map.c" />
     <ClCompile Include="src\player.c" />
+    <ClCompile Include="src\save.c" />
     <ClCompile Include="src\utils.c" />
   </ItemGroup>
   <ItemGroup>
@@ -154,6 +155,7 @@
     <ClInclude Include="src\entity.h" />
     <ClInclude Include="src\map.h" />
     <ClInclude Include="src\player.h" />
+    <ClInclude Include="src\save.h" />
     <ClInclude Include="src\utils.h" />
   </ItemGroup>
   <ItemGroup>

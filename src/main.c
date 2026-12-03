@@ -2,6 +2,7 @@
 #include "player.h"
 #include "map.h"
 #include "utils.h"
+#include "save.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,7 +22,9 @@ enum MenuOption {
     MENU_DIARY,
     MENU_QUESTS,
     MENU_ADVENTURE,
-    MENU_STATS
+    MENU_STATS,
+    MENU_SAVE,
+    MENU_LOAD
 };
 
 /* Перечисление пунктов подменю времени */
@@ -60,6 +63,8 @@ static void display_menu(const struct Player* player) {
     printf("[10] Доска объявлений (Квесты)\n");
     printf("[11] Отправиться в приключение\n");
     printf("[12] Показать статистику [P]\n");
+    printf("[13] Сохранить игру [S]\n");
+    printf("[14] Загрузить игру [L]\n");
     printf("[0] Выход\n");
 }
 
@@ -112,7 +117,7 @@ int main(void) {
         display_menu(player);
 
         int choice = 0;
-        if (!read_int("Выберите пункт: ", MENU_EXIT, MENU_STATS, &choice)) {
+        if (!read_int("Выберите пункт: ", MENU_EXIT, MENU_LOAD, &choice)) {
             continue;
         }
 
@@ -215,6 +220,18 @@ int main(void) {
                 break;
             }
             player_print_stats(player);
+            break;
+
+        case MENU_SAVE:
+            if (player == NULL) {
+                print_no_player();
+                break;
+            }
+            save_game_text(player, &time, SAVE_TEXT_FILE);
+            break;
+
+        case MENU_LOAD:
+            load_game_text(&player, &time, SAVE_TEXT_FILE);
             break;
 
         default:

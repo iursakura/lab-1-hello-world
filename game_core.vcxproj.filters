@@ -27,6 +27,9 @@
     <ClCompile Include="src\player.c">
       <Filter>Исходные файлы</Filter>
     </ClCompile>
+    <ClCompile Include="src\save.c">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
     <ClCompile Include="src\utils.c">
       <Filter>Исходные файлы</Filter>
     </ClCompile>
@@ -42,6 +45,9 @@
       <Filter>Файлы заголовков</Filter>
     </ClInclude>
     <ClInclude Include="src\player.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="src\save.h">
       <Filter>Файлы заголовков</Filter>
     </ClInclude>
     <ClInclude Include="src\utils.h">
