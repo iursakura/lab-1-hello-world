@@ -2,9 +2,23 @@
 #define PLAYER_H
 
 #include "config.h"
+#include <time.h>
 
 /* Время игры описано в utils.h; здесь достаточно предварительного объявления */
 struct GameTime;
+
+/* Статистика персонажа (ЛР 7) */
+struct Stats {
+    int steps_count;           /* Общее количество шагов в походах */
+    int resources_gathered;    /* Добыто ресурсов (деревья, камни) */
+    int heals_gathered;        /* Собрано целебных кустов (+) */
+    int monsters_defeated;     /* Побеждено противников (M, E) */
+    int max_floor;             /* Максимальный достигнутый этаж */
+    int max_damage_dealt;      /* Максимальный нанесённый урон за удар */
+    int max_damage_taken;      /* Максимальный полученный урон за удар */
+    double min_floor_time_sec; /* Рекорд скорости этажа (в секундах, -1 если нет рекорда) */
+    double total_playtime_sec; /* Суммарное время в игре за персонажа (в секундах) */
+};
 
 /* Перечисление профессий (Вариант 1) */
 enum Profession {
@@ -29,6 +43,8 @@ struct Player {
     int y;
     enum Profession profession;
     int inventory[INVENTORY_SIZE];
+    struct Stats stats;          /* Личное дело / статистика (ЛР 7) */
+    time_t session_start;        /* Время старта текущей сессии (ЛР 7) */
 };
 
 /* Жизненный цикл */
@@ -58,7 +74,10 @@ void player_drop_item(struct Player* player);
 void player_check_adjacent(const struct Player* player);
 void player_search_by_name(const struct Player* player, char names[MAX_ITEMS][MAX_NAME_LEN]);
 
-/* Карточка персонажа */
+/* Карточка персонажа и статистика */
 void player_print_card(const struct Player* player, char names[MAX_ITEMS][MAX_NAME_LEN], const struct GameTime* time);
+void stats_init(struct Stats* stats);
+void player_update_playtime(struct Player* player);
+void player_print_stats(struct Player* player);
 
 #endif /* PLAYER_H */

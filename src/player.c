@@ -122,6 +122,9 @@ struct Player* player_create(void) {
     player->x = 0;
     player->y = 0;
 
+    stats_init(&player->stats);
+    player->session_start = time(NULL);
+
     /* Стартовый набор предметов, чтобы можно было сразу играть */
     int start_items[INVENTORY_SIZE] = {
         ITEM_WOOD, ITEM_STONE, ITEM_SEEDS, ITEM_NONE, ITEM_WHEAT,
@@ -144,6 +147,9 @@ void player_destroy(struct Player** player) {
     if (player == NULL || *player == NULL) {
         return;
     }
+
+    printf("\n--- ИТОГОВАЯ СТАТИСТИКА ПЕРСОНАЖА ПЕРЕД ОЧИСТКОЙ ---");
+    player_print_stats(*player);
 
     printf("Память структуры по адресу %p освобождена\n", (void*)(*player));
     free(*player);
@@ -310,4 +316,56 @@ void player_print_card(const struct Player* player, char names[MAX_ITEMS][MAX_NA
     printf("Время:        День %d, %02d:00\n", time->day, time->hour);
     printf("---------------------------\n");
     player_show_inventory(player, names);
+}
+
+/* ==================== Статистика и реальное время (ЛР 7) ==================== */
+
+void stats_init(struct Stats* stats) {
+    if (stats == NULL) {
+        return;
+    }
+    stats->steps_count = 0;
+    stats->resources_gathered = 0;
+    stats->heals_gathered = 0;
+    stats->monsters_defeated = 0;
+    stats->max_floor = 1;
+    stats->max_damage_dealt = 0;
+    stats->max_damage_taken = 0;
+    stats->min_floor_time_sec = -1.0;
+    stats->total_playtime_sec = 0.0;
+}
+
+void player_update_playtime(struct Player* player) {
+    if (player == NULL) {
+        return;
+    }
+    time_t now = time(NULL);
+    double diff = difftime(now, player->session_start);
+    if (diff > 0.0) {
+        player->stats.total_playtime_sec += diff;
+    }
+    player->session_start = now;
+}
+
+void player_print_stats(struct Player* player) {
+    if (player == NULL) {
+        return;
+    }
+    player_update_playtime(player);
+
+    printf("\n=== СТАТИСТИКА ПЕРСОНАЖА (%s) ===\n", player->name);
+    printf("Сделано шагов в походах:     %d\n", player->stats.steps_count);
+    printf("Добыто ресурсов (T, R):      %d\n", player->stats.resources_gathered);
+    printf("Собрано аптечек (+):         %d\n", player->stats.heals_gathered);
+    printf("Побеждено монстров (M, E):   %d\n", player->stats.monsters_defeated);
+    printf("Максимальный этаж:           %d\n", player->stats.max_floor);
+    printf("Макс. нанесённый урон:       %d\n", player->stats.max_damage_dealt);
+    printf("Макс. полученный урон:       %d\n", player->stats.max_damage_taken);
+    if (player->stats.min_floor_time_sec >= 0.0) {
+        printf("Рекорд скорости этажа:       %.0f сек.\n", player->stats.min_floor_time_sec);
+    } else {
+        printf("Рекорд скорости этажа:       ещё не установлен\n");
+    }
+    printf("Суммарное время в игре:      %.0f сек.\n", player->stats.total_playtime_sec);
+    printf("======================================\n");
 }

@@ -20,7 +20,8 @@ enum MenuOption {
     MENU_SEARCH_ITEM,
     MENU_DIARY,
     MENU_QUESTS,
-    MENU_ADVENTURE
+    MENU_ADVENTURE,
+    MENU_STATS
 };
 
 /* Перечисление пунктов подменю времени */
@@ -58,6 +59,7 @@ static void display_menu(const struct Player* player) {
     printf("[9] Записать состояние в дневник (diary.txt)\n");
     printf("[10] Доска объявлений (Квесты)\n");
     printf("[11] Отправиться в приключение\n");
+    printf("[12] Показать статистику [P]\n");
     printf("[0] Выход\n");
 }
 
@@ -110,7 +112,7 @@ int main(void) {
         display_menu(player);
 
         int choice = 0;
-        if (!read_int("Выберите пункт: ", MENU_EXIT, MENU_ADVENTURE, &choice)) {
+        if (!read_int("Выберите пункт: ", MENU_EXIT, MENU_STATS, &choice)) {
             continue;
         }
 
@@ -205,6 +207,14 @@ int main(void) {
                 break;
             }
             action_adventure(player, &time, item_names);
+            break;
+
+        case MENU_STATS:
+            if (player == NULL) {
+                print_no_player();
+                break;
+            }
+            player_print_stats(player);
             break;
 
         default:
