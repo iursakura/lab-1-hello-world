@@ -101,7 +101,7 @@ static void time_menu(struct GameTime* time, struct Player** player) {
     }
 }
 
-int main(void) {
+int main(int argc, char* argv[]) {
     system("chcp 65001 > nul");
     srand((unsigned)time(NULL));
 
@@ -110,6 +110,14 @@ int main(void) {
 
     char item_names[MAX_ITEMS][MAX_NAME_LEN];
     load_item_names(item_names);
+
+    /* Быстрая загрузка профиля через аргумент командной строки (ЛР 7) */
+    if (argc > 1) {
+        printf("Аргумент командной строки: попытка загрузки профиля из '%s'...\n", argv[1]);
+        if (!load_game_text(&player, &time, argv[1])) {
+            printf("Автозагрузка не удалась. Запуск в обычном режиме.\n");
+        }
+    }
 
     int running = 1;
 
